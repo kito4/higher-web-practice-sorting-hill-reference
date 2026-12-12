@@ -69,17 +69,23 @@ public class SortingHill {
         }
         System.out.printf("Начало рабочей смены, очередь вагонов: %d\n", wagonLeft);
         sortingHill.handleEvent(SHIFT_STARTED_EVENT);
+        int rejectedInRow = 0;
         while (!sortingHill.wagonBuffer.isEmpty()) {
             try {
                 String nextEvent = sortingHill.checkEvent(EVENTS_BALANCED[rand.nextInt(EVENTS_BALANCED.length)]);
                 if (nextEvent != null) {
                     System.out.printf("Команда дежурного: %s\n", nextEvent);
                     sortingHill.handleEvent(nextEvent);
+                    rejectedInRow = 0;
                     Thread.sleep(rand.nextLong(100));
                 }
             } catch (HiddenException he) {
                 //ничего не делаем, это для внутреннего пользования
                 System.out.println("watch reject: " + he.getMessage()); //TODO закомментировать
+                if (sortingHill.isSortingStuck(++rejectedInRow)) { //иначе смена никогда не закончится
+                    System.out.printf("Дальше сортировать нечего, на кольцевом пути осталось вагонов: %d\n", sortingHill.wagonBuffer.size());
+                    break;
+                }
             } catch (RuntimeException e) {
                 System.err.printf("Произошла ошибка обработки: %s\n", e.getMessage());
             }
@@ -97,15 +103,17 @@ public class SortingHill {
                 handlers.forEach(SortingHandler::startShift);
                 break;
             case SHIFT_ENDED_EVENT:
+                wagonBuffer.clear(); //неотсортированные вагоны остаются на кольцевом пути, их больше не будет
                 int lastTrainsCount = 0;
-                for (Integer path : assignedPaths.keySet()) {
-                    String train = assignedPaths.get(path);
-                    List<String> trainContent = trainsFormed.get(train);
-                    if (trainContent.size() > 1) {
+                Iterator<Map.Entry<Integer, String>> assignedPathIterator = assignedPaths.entrySet().iterator();
+                while (assignedPathIterator.hasNext()) {
+                    Map.Entry<Integer, String> assignedPath = assignedPathIterator.next();
+                    List<String> trainContent = trainsFormed.get(assignedPath.getValue());
+                    if (trainContent != null && trainContent.size() > 1) {
                         lastTrainsCount++;
                     } else {
-                        trainsFormed.remove(train);
-                        assignedPaths.remove(path);
+                        trainsFormed.remove(assignedPath.getValue()); //подготовленный путь без поезда и состав без вагонов освобождаются
+                        assignedPathIterator.remove();
                     }
                 }
                 while (lastTrainsCount > 0) {
@@ -209,6 +217,20 @@ public class SortingHill {
                 return candidate;
         }
         return candidate;
+    }
+
+    /**
+     * сортировка застряла: вагоны очереди отклонены по всему кругу подряд, а изменить
+     * расстановку составов уже нечем — нет ни свободного пути, ни пустого поезда,
+     * ни готового к отправке состава
+     * @param rejectedInRow сколько вагонов подряд отклонено с последней выполненной команды
+     */
+    private boolean isSortingStuck(int rejectedInRow) {
+        return rejectedInRow >= wagonBuffer.size()
+                && checkEvent(LOCO_ARRIVED_EVENT) == null
+                && checkEvent(PREPARE_PATH_EVENT) == null
+                && checkEvent(TRAIN_PLANNED_EVENT) == null
+                && checkEvent(TRAIN_READY_EVENT) == null;
     }
 
     void registerHandler(SortingHandler handler) {
